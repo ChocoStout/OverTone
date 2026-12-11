@@ -17,7 +17,7 @@
 
 Extract beautiful, region-aware color palettes from any image — local file or URL — using **image-space segmentation** (SLIC superpixels and spatial 5D K-Means). One call, no tuning: `Palette.GetColorsAsync(image, n)`.
 
-[Getting Started](#getting-started) · [Algorithms](#algorithms) · [Tuning](#selection-modes--tuning) · [API Reference](#api-reference) · [Exports](#exports) · [Sample App](#sample-app) · [Contributing](#contributing) · [Roadmap](TODO.md)
+[Getting Started](#getting-started) · [Algorithms](#algorithms) · [Tuning](#selection-modes--tuning) · [API Reference](#api-reference) · [Exports](#exports) · [Sample App](#sample-app) · [HTTP API](#http-api) · [Contributing](#contributing) · [Roadmap](TODO.md)
 
 </div>
 
@@ -458,6 +458,8 @@ OverTone/
 │   └── Program.cs
 ├── OverTone.Web/                 # Blazor Server demo (browser version of the sample)
 │   └── Components/Pages/Home.razor
+├── OverTone.Api/                 # HTTP API (container image): /colors, /theme
+├── OverTone.Api.Tests/           # API integration tests (WebApplicationFactory)
 └── OverTone.Tests/               # xUnit tests
     ├── PaletteExporterTests.cs
     ├── AlgorithmQualityTests.cs  # accent recovery, determinism, ΔE
@@ -518,6 +520,46 @@ dotnet run --project OverTone.Sample -- --make-testcard testcard.bmp
 dotnet run --project OverTone.Web
 # then open the http://localhost:<port> URL it prints
 ```
+
+---
+
+## HTTP API
+
+`OverTone.Api` puts the library behind HTTP, so apps in any language can use it — a Python dashboard,
+a shell script, a phone app. Send an image URL (`GET`) or the image itself as the request body (`POST`).
+
+```bash
+docker build -f OverTone.Api/Dockerfile -t overtone-api .
+docker run -p 8080:8080 -e OverTone__ApiKey=change-me overtone-api
+
+curl -H "X-Api-Key: change-me" "http://localhost:8080/colors?url=https://example.com/cover.jpg&count=5"
+curl -H "X-Api-Key: change-me" --data-binary @cover.jpg "http://localhost:8080/theme?mode=dark"
+```
+
+| Endpoint | Query | Returns |
+|---|---|---|
+| `GET /colors` · `POST /colors` | `url` (GET), `count` 1–16 (6), `mode` `main` · `salient` · `dominant` · `diverse` | `colors[]` — `hex`, `rgb`, `hsl`, `name`, `share` of the image — and `spectrum[]`, the hue-ordered gradient ramp |
+| `GET /theme` · `POST /theme` | `url` (GET), `mode` `both` · `light` · `dark`, `harmony` `analogous` · `complementary` · `triadic` · `splitcomplementary`, `format` `json` · `css` | WCAG-aware schemes: each role (`primary`, `background`, `surface`, …) with its `color` and the `on` color to put on it — or the CSS custom properties |
+| `GET /health` | | `{ status, version }` — never needs the key |
+
+`main` is the no-config `GetColorsAsync` pipeline; the other modes are `ExtractColorPaletteAsync` with that
+selection. Results are cached in memory by URL (or by image content for uploads), so polling the same
+album cover costs one extraction.
+
+**Settings** (`appsettings.json` section `OverTone`, or environment variables such as `OverTone__ApiKey`):
+
+| Setting | Default | |
+|---|---|---|
+| `ApiKey` | *(empty)* | Required in the `X-Api-Key` header when set. Set it unless only trusted machines can reach the service. |
+| `AllowedImageHosts` | *(any public host)* | Hosts `?url=` may fetch from, e.g. `["*.scdn.co"]`. |
+| `AllowPrivateNetworks` | `false` | `?url=` refuses loopback, private, link-local and similar addresses — checked on the address actually dialled, so redirects and DNS tricks are caught too. |
+| `MaxImageBytes` | 10 MB | Largest image downloaded or uploaded (413 beyond). |
+| `DownloadTimeoutSeconds` | 10 | |
+| `MaxConcurrentExtractions` | processor count | Extractions are CPU-bound; extra requests wait. |
+| `CacheEntries` | 512 | Results kept in memory; 0 turns caching off. |
+
+Errors are `application/problem+json`: 400 bad parameters or refused URL, 401 missing key, 413 too large,
+415 not an image, 502/504 the image host failed or timed out.
 
 ---
 

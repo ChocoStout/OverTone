@@ -24,6 +24,8 @@ cross-platform and builds on Windows, macOS, and Linux.
 - `OverTone.Extensions.DependencyInjection/` — DI glue (published as **OverTone.Extensions.DependencyInjection**).
 - `OverTone.Sample/` — interactive console demo.
 - `OverTone.Web/` — Blazor web demo + theme builder.
+- `OverTone.Api/` — HTTP API (container image; see the README's *HTTP API* section).
+- `OverTone.Api.Tests/` — API integration tests (net10.0).
 - `OverTone.Tests/` — xUnit test suite (runs on net8.0 and net10.0).
 
 ## Guidelines
