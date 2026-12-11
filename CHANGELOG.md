@@ -11,6 +11,11 @@ This file covers both published packages — **OverTone** and
 ## [Unreleased]
 
 ### Added
+- **HTTP API (`OverTone.Api`)** — the library as a small web service with a Dockerfile, for apps that
+  aren't .NET. `/colors` returns a palette (any selection mode) plus the spectrum ramp; `/theme` returns
+  WCAG-aware light/dark schemes as JSON or CSS. Images come from `?url=` or the request body. Guarded for
+  running on a server: optional API key, no fetching from private networks (checked at connect time),
+  size and time limits, a concurrency gate, and an in-memory result cache. Not a NuGet package.
 - **One-call theming from an image**: `Palette.GetThemeAsync` / `GetThemePairAsync` and the matching
   `PaletteGenerator` methods — extract → seed → a WCAG-aware `ColorScheme` (or light/dark `ThemePair`)
   in a single call, instead of wiring extraction to the theming layer by hand.

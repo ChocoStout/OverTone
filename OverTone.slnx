@@ -1,4 +1,6 @@
 <Solution>
+  <Project Path="OverTone.Api.Tests/OverTone.Api.Tests.csproj" />
+  <Project Path="OverTone.Api/OverTone.Api.csproj" />
   <Project Path="OverTone.Extensions.DependencyInjection/OverTone.Extensions.DependencyInjection.csproj" />
   <Project Path="OverTone.Sample/OverTone.Sample.csproj" />
   <Project Path="OverTone.Tests/OverTone.Tests.csproj" />
