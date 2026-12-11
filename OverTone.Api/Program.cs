@@ -4,6 +4,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using OverTone;
 using OverTone.Api;
+using OverTone.Processing;
 using OverTone.Theming;
 
 // OverTone over HTTP: palettes and WCAG-aware themes for an image, from any language. Images come from
@@ -26,7 +27,8 @@ builder.Services.AddHttpClient(ImageSource.ClientName, c => c.DefaultRequestHead
     {
         // Private networks are refused on the address actually dialled (redirects and DNS rebinding included).
         ConnectCallback = sp.GetRequiredService<IOptions<ApiOptions>>().Value.AllowPrivateNetworks ? null : NetworkGuard.ConnectPublicOnlyAsync,
-        MaxAutomaticRedirections = 3,
+        // ImageSource follows redirects itself, so every hop passes the scheme and host-allow-list checks.
+        AllowAutoRedirect = false,
         AutomaticDecompression = System.Net.DecompressionMethods.All,
     });
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull);
@@ -97,8 +99,10 @@ public sealed class ExtractionGate(IOptions<ApiOptions> options)
 }
 
 /// <summary>Shared request flow: load the image, consult the cache, extract, map errors to problems.</summary>
-public sealed class Handler(PaletteGenerator generator, ExtractionGate gate, IMemoryCache cache)
+public sealed class Handler(PaletteGenerator generator, ExtractionGate gate, IMemoryCache cache, IOptions<ApiOptions> options)
 {
+    private readonly bool _caching = options.Value.CacheEntries > 0;
+
     /// <summary>Runs one request. <paramref name="url"/> returns the URL for GET (null for an upload);
     /// the cache key is the URL, or the image's SHA-256 for uploads.</summary>
     public async Task<IResult> Run(Func<string?> url, Func<string?, Task<byte[]>> load, string op, Func<byte[], Task<IResult>> work, CancellationToken ct)
@@ -109,11 +113,12 @@ public sealed class Handler(PaletteGenerator generator, ExtractionGate gate, IMe
             byte[]? bytes = null;
             if (u is null) bytes = await load(null);
             var key = $"{op}|{u ?? Convert.ToHexString(SHA256.HashData(bytes!))}";
-            if (cache.TryGetValue(key, out IResult? hit) && hit is not null) return hit;
+            if (_caching && cache.TryGetValue(key, out IResult? hit) && hit is not null) return hit;
 
             bytes ??= await load(u);
             var result = await work(bytes);
-            cache.Set(key, result, new MemoryCacheEntryOptions { Size = 1, SlidingExpiration = TimeSpan.FromHours(12) });
+            if (_caching)
+                cache.Set(key, result, new MemoryCacheEntryOptions { Size = 1, SlidingExpiration = TimeSpan.FromHours(12) });
             return result;
         }
         catch (ImageRequestException e)
@@ -145,9 +150,21 @@ public sealed class Handler(PaletteGenerator generator, ExtractionGate gate, IMe
         };
         return gate.RunAsync(async () =>
         {
-            var colors = selection is { } s
-                ? await generator.ExtractColorPaletteAsync(bytes, n, selection: s, maxDegreeOfParallelism: gate.Parallelism, cancellationToken: ct)
-                : await generator.GetColorsAsync(bytes, n, gate.Parallelism, ct);
+            List<ColorPalette> colors;
+            if (selection is { } s)
+            {
+                colors = await generator.ExtractColorPaletteAsync(bytes, n, selection: s, maxDegreeOfParallelism: gate.Parallelism, cancellationToken: ct);
+                // The selection modes report their candidates' cluster sizes, and the candidates they
+                // dropped took part of the image with them, so those counts aren't image coverage.
+                // Recount every pixel against the chosen colors (the same step GetColorsAsync ends with)
+                // so share means the same thing in every mode. Counts are rewritten in place; the
+                // mode's own order is kept.
+                PaletteQuality.AssignCoverage(bytes, colors, gate.Parallelism, ct);
+            }
+            else
+            {
+                colors = await generator.GetColorsAsync(bytes, n, gate.Parallelism, ct);
+            }
             return Results.Ok(Mapping.ToResponse(colors));
         }, ct);
     }

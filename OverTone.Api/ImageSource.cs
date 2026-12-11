@@ -22,6 +22,9 @@ public sealed class ImageSource(IHttpClientFactory httpFactory, IOptions<ApiOpti
 
     private readonly ApiOptions _options = options.Value;
 
+    /// <summary>Redirects followed per download; each target is validated like the original URL.</summary>
+    public const int MaxRedirects = 3;
+
     /// <summary>Checks a URL against the scheme and host rules, before any network traffic.</summary>
     public Uri ValidateUrl(string url)
     {
@@ -43,13 +46,25 @@ public sealed class ImageSource(IHttpClientFactory httpFactory, IOptions<ApiOpti
         try
         {
             var http = httpFactory.CreateClient(ClientName);
-            using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            if (!response.IsSuccessStatusCode)
-                throw new ImageRequestException(StatusCodes.Status502BadGateway, $"The image host answered {(int)response.StatusCode}.");
-            if (response.Content.Headers.ContentLength > _options.MaxImageBytes)
-                throw TooLarge();
-            await using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
-            return await ReadCappedAsync(body, timeout.Token);
+            for (var hop = 0; ; hop++)
+            {
+                using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
+                {
+                    // The handler doesn't follow redirects (an allowed host could otherwise bounce us to
+                    // one that isn't); each hop gets the same checks as the URL we were given.
+                    if (hop == MaxRedirects)
+                        throw new ImageRequestException(StatusCodes.Status502BadGateway, "The image host redirected too many times.");
+                    uri = ValidateUrl(new Uri(uri, location).AbsoluteUri);
+                    continue;
+                }
+                if (!response.IsSuccessStatusCode)
+                    throw new ImageRequestException(StatusCodes.Status502BadGateway, $"The image host answered {(int)response.StatusCode}.");
+                if (response.Content.Headers.ContentLength > _options.MaxImageBytes)
+                    throw TooLarge();
+                await using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
+                return await ReadCappedAsync(body, timeout.Token);
+            }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

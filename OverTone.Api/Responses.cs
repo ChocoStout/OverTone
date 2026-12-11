@@ -8,7 +8,8 @@ namespace OverTone.Api;
 /// <param name="Rgb">Channels, 0–255.</param>
 /// <param name="Hsl">Hue in degrees, saturation and lightness 0–1.</param>
 /// <param name="Name">The nearest named color.</param>
-/// <param name="Share">This color's share of the image, 0–1.</param>
+/// <param name="Share">The fraction of the image's visible pixels closest to this color, 0–1 (the colors'
+/// shares add up to 1). Measured the same way in every mode.</param>
 public sealed record ColorDto(string Hex, RgbDto Rgb, HslDto Hsl, string Name, double Share);
 
 /// <summary>Red, green and blue, 0–255.</summary>
@@ -17,7 +18,8 @@ public sealed record RgbDto(byte R, byte G, byte B);
 /// <summary>Hue in degrees; saturation and lightness 0–1.</summary>
 public sealed record HslDto(double H, double S, double L);
 
-/// <summary>A stop of the hue-ordered spectrum; <paramref name="Weight"/> is its share of the image, 0–1.</summary>
+/// <summary>A stop of the hue-ordered spectrum; <paramref name="Weight"/> is its share of the whole image, 0–1.
+/// Near-neutral colors have no stop, so the weights add up to less than 1 on images with greys.</summary>
 public sealed record SpectrumStopDto(string Hex, double Weight);
 
 /// <summary>Response of <c>/colors</c>.</summary>
@@ -50,9 +52,9 @@ internal static class Mapping
                 ColorNaming.NearestName(c.R, c.G, c.B), Math.Round(c.PixelCount / (double)total, 4));
         }).ToList();
 
-        var stops = SpectrumBuilder.Build(colors);
-        var stopTotal = Math.Max(1L, stops.Sum(s => s.Weight));
-        var spectrum = stops.Select(s => new SpectrumStopDto(s.AsHex, Math.Round(s.Weight / (double)stopTotal, 4))).ToList();
+        // Same denominator as the colors: the whole image, not just what the spectrum kept.
+        var spectrum = SpectrumBuilder.Build(colors)
+            .Select(s => new SpectrumStopDto(s.AsHex, Math.Round(s.Weight / (double)total, 4))).ToList();
         return new ColorsResponse(list, spectrum);
     }
 

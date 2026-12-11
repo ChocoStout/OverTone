@@ -543,7 +543,9 @@ curl -H "X-Api-Key: change-me" --data-binary @cover.jpg "http://localhost:8080/t
 | `GET /health` | | `{ status, version }` — never needs the key |
 
 `main` is the no-config `GetColorsAsync` pipeline; the other modes are `ExtractColorPaletteAsync` with that
-selection. Results are cached in memory by URL (or by image content for uploads), so polling the same
+selection. In every mode `share` is the fraction of the image's pixels closest to that color (they add up to
+1), and spectrum weights are fractions of the whole image. `?url=` follows up to three redirects, checking
+each one like the original URL. Results are cached in memory by URL (or by image content for uploads), so polling the same
 album cover costs one extraction.
 
 **Settings** (`appsettings.json` section `OverTone`, or environment variables such as `OverTone__ApiKey`):

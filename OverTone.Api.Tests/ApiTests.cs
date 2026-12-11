@@ -4,6 +4,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using OverTone.Tests;
 using Xunit;
 
@@ -60,6 +62,80 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         var res = await factory.CreateClient().PostAsync($"/colors?count=3&mode={mode}", Image(Stripes));
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
     }
+
+    [Theory]
+    [InlineData("main")]
+    [InlineData("salient")]
+    [InlineData("dominant")]
+    [InlineData("diverse")]
+    public async Task Share_is_a_fraction_of_the_whole_image_in_every_mode(string mode)
+    {
+        // Blue covers half the picture, red and green a quarter each.
+        var image = SyntheticImage.VerticalStripes(120, 30, ((220, 40, 40), 1), ((40, 180, 60), 1), ((40, 70, 220), 2));
+        var body = await (await factory.CreateClient().PostAsync($"/colors?count=3&mode={mode}", Image(image)))
+            .Content.ReadFromJsonAsync<ColorsResponse>();
+
+        Assert.NotNull(body);
+        Assert.InRange(body.Colors.Sum(c => c.Share), 0.99, 1.01);
+        var blue = Assert.Single(body.Colors, c => c.Rgb.B > 150 && c.Rgb.R < 100);
+        Assert.InRange(blue.Share, 0.45, 0.55);
+    }
+
+    [Fact]
+    public async Task Spectrum_weights_are_fractions_of_the_whole_image()
+    {
+        // Half red, half grey: grey has no spectrum stop, so red's weight is about half, not all.
+        var image = SyntheticImage.VerticalStripes(80, 30, ((220, 40, 40), 1), ((128, 128, 128), 1));
+        var body = await (await factory.CreateClient().PostAsync("/colors?count=2", Image(image)))
+            .Content.ReadFromJsonAsync<ColorsResponse>();
+
+        Assert.NotNull(body);
+        var red = Assert.Single(body.Spectrum);
+        Assert.InRange(red.Weight, 0.4, 0.6);
+    }
+
+    [Fact]
+    public async Task Results_are_cached_by_default()
+    {
+        var app = factory.WithWebHostBuilder(_ => { });
+        await app.CreateClient().PostAsync("/colors", Image(Stripes));
+        Assert.Equal(1, ((MemoryCache)app.Services.GetRequiredService<IMemoryCache>()).Count);
+    }
+
+    [Fact]
+    public async Task Cache_entries_zero_disables_the_cache()
+    {
+        var app = factory.WithWebHostBuilder(b => b.UseSetting("OverTone:CacheEntries", "0"));
+        var client = app.CreateClient();
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/colors", Image(Stripes))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/colors", Image(Stripes))).StatusCode);
+        Assert.Equal(0, ((MemoryCache)app.Services.GetRequiredService<IMemoryCache>()).Count);
+    }
+
+    [Theory]
+    [InlineData("/to-allowed", HttpStatusCode.OK)]            // 127.0.0.1 → 127.0.0.1: allowed host, follows
+    [InlineData("/to-other-host", HttpStatusCode.BadRequest)] // 127.0.0.1 → localhost: not on the allow list
+    [InlineData("/loop", HttpStatusCode.BadGateway)]          // redirects forever: gives up after three hops
+    public async Task Redirects_are_checked_against_the_allow_list(string path, HttpStatusCode expected)
+    {
+        using var server = new TinyServer(p => p switch
+        {
+            "/image" => (200, null, Stripes),
+            "/to-allowed" => (302, "/image", []),
+            "/to-other-host" => (302, $"http://localhost:{ServerPort}/image", []),
+            "/loop" => (302, "/loop", []),
+            _ => (404, null, []),
+        });
+        ServerPort = server.Port;
+
+        // Private networks are allowed here only so the test can use a local server; the host
+        // allow list is what's under test.
+        var client = With(("OverTone:AllowPrivateNetworks", "true"), ("OverTone:AllowedImageHosts:0", "127.0.0.1"));
+        var res = await client.GetAsync("/colors?url=" + Uri.EscapeDataString($"http://127.0.0.1:{server.Port}{path}"));
+        Assert.Equal(expected, res.StatusCode);
+    }
+
+    private static int ServerPort;
 
     [Fact]
     public async Task Theme_returns_light_and_dark_schemes_with_on_colors()
